@@ -1,8 +1,9 @@
 @echo off
 rem ============================================================================
 rem  Thermal Parser - one-click installer (Windows)
-rem  Installs uv, Python and all dependencies LOCALLY into this folder
-rem  (.tools\ and .venv\). No admin rights needed. Safe to run again.
+rem  Installs uv and all dependencies LOCALLY into this folder (.tools\, .venv\).
+rem  Uses the computer's Python (3.10-3.12) if present, else a private 3.12.
+rem  No admin rights needed. Safe to run again.
 rem ============================================================================
 setlocal EnableExtensions
 title Thermal Parser - Setup
@@ -18,7 +19,8 @@ set "UV_NO_MODIFY_PATH=1"
 rem Copy instead of hardlink (avoids warnings across drives)
 set "UV_LINK_MODE=copy"
 set "UV=%UV_INSTALL_DIR%\uv.exe"
-rem Python 3.12: newest version with wheels for numpy<2 (required by the code)
+rem Fallback version if no suitable system Python is found
+rem (3.12 = newest version with wheels for numpy<2, required by the code)
 set "PY_VERSION=3.12"
 
 if not exist "%TOOLS%" mkdir "%TOOLS%"
@@ -38,10 +40,31 @@ if not exist "%UV%" (
     goto :fail
 )
 
-rem --- [2/4] Install Python + dependencies from pyproject.toml / uv.lock ------
-echo [2/4] Installing Python %PY_VERSION% and dependencies (may take a few minutes) ...
+rem --- [2/4] Pick Python, install dependencies from pyproject.toml / uv.lock ---
+rem Prefer the Python already on this computer (py launcher, then PATH).
+rem Only 3.10-3.12 qualify: numpy<2 has no wheels for 3.13+.
+echo [2/4] Looking for Python 3.10-3.12 on this computer ...
+set "SYS_PY="
+call :find_python py
+if not defined SYS_PY call :find_python python
+
+rem (jumps instead of if-blocks: paths like "Program Files (x86)" break blocks)
+if not defined SYS_PY goto :no_sys_py
+echo       Using system Python: "%SYS_PY%"
+set "PY_SPEC=%SYS_PY%"
+goto :have_py
+
+:no_sys_py
+rem Nothing suitable found: download a private Python into .tools\python
+echo       None found - installing private Python %PY_VERSION% ...
 "%UV%" python install %PY_VERSION% || goto :fail
-"%UV%" sync --python %PY_VERSION% || goto :fail
+set "PY_SPEC=%PY_VERSION%"
+
+:have_py
+
+echo       Installing dependencies (may take a few minutes) ...
+rem uv recreates .venv automatically if it was built with another Python
+"%UV%" sync --python "%PY_SPEC%" || goto :fail
 
 rem --- [3/4] Smoke test: load DJI SDK + GUI libraries -------------------------
 echo [3/4] Testing ...
@@ -63,6 +86,14 @@ echo Done. Start with start_gui.bat or the desktop shortcut.
 set /p START_NOW="Start now? [Y/n] "
 if /i not "%START_NOW%"=="n" call "%~dp0start_gui.bat"
 endlocal
+exit /b 0
+
+rem --- Subroutine: set SYS_PY if command %1 is Python 3.10-3.12 --------------
+rem Prints e.g. "311 C:\Python311\python.exe"; the Windows Store stub prints nothing.
+:find_python
+for /f "tokens=1,*" %%A in ('%1 -c "import sys; print(sys.version_info[0]*100+sys.version_info[1], sys.executable)" 2^>nul') do (
+    if %%A GEQ 310 if %%A LEQ 312 set "SYS_PY=%%B"
+)
 exit /b 0
 
 :fail
