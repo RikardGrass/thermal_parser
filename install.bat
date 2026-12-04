@@ -1,19 +1,22 @@
 @echo off
 rem ============================================================================
 rem  Thermal Parser - one-click installer (Windows)
-rem  Installs uv and all dependencies LOCALLY into this folder (.tools\, .venv\).
+rem  Installs uv and all dependencies into this folder (.tools\, .venv\).
 rem  Uses the computer's Python (3.10-3.12) if present, else a private 3.12.
 rem  No admin rights needed. Safe to run again.
 rem ============================================================================
 setlocal EnableExtensions
 title Thermal Parser - Setup
+echo Thermal Parser setup (v3)
 rem Work in the folder this .bat lives in
 cd /d "%~dp0"
 
-rem --- Settings: keep uv + Python inside the project folder ------------------
+rem --- Settings ----------------------------------------------------------------
 set "TOOLS=%~dp0.tools"
 set "UV_INSTALL_DIR=%TOOLS%\uv"
-set "UV_PYTHON_INSTALL_DIR=%TOOLS%\python"
+rem Private fallback Python: short, local (non-roaming) path, because deep
+rem project paths exceed the 260-char limit and roaming profiles may be on the network
+set "UV_PYTHON_INSTALL_DIR=%LOCALAPPDATA%\uv\python"
 rem Do not touch the user's PATH
 set "UV_NO_MODIFY_PATH=1"
 rem Copy instead of hardlink (avoids warnings across drives)
@@ -41,12 +44,18 @@ if not exist "%UV%" (
 )
 
 rem --- [2/4] Pick Python, install dependencies from pyproject.toml / uv.lock ---
-rem Prefer the Python already on this computer (py launcher, then PATH).
-rem Only 3.10-3.12 qualify: numpy<2 has no wheels for 3.13+.
+rem Prefer the Python already on this computer. Only 3.10-3.12 qualify:
+rem numpy<2 has no wheels for 3.13+.
 echo [2/4] Looking for Python 3.10-3.12 on this computer ...
 set "SYS_PY="
-call :find_python py
+rem 1) uv's search: PATH, py launcher and Windows registry (system installs only)
+set "UV_PYTHON_PREFERENCE=only-system"
+for %%V in (3.12 3.11 3.10) do if not defined SYS_PY call :find_with_uv %%V
+set "UV_PYTHON_PREFERENCE="
+rem 2) fallback: ask the py launcher / python on PATH directly
+if not defined SYS_PY call :find_python py
 if not defined SYS_PY call :find_python python
+if not defined SYS_PY call :show_python_diag
 
 rem (jumps instead of if-blocks: paths like "Program Files (x86)" break blocks)
 if not defined SYS_PY goto :no_sys_py
@@ -55,7 +64,7 @@ set "PY_SPEC=%SYS_PY%"
 goto :have_py
 
 :no_sys_py
-rem Nothing suitable found: download a private Python into .tools\python
+rem Nothing suitable found: download a private Python (into %LOCALAPPDATA%\uv\python)
 echo       None found - installing private Python %PY_VERSION% ...
 "%UV%" python install %PY_VERSION% || goto :fail
 set "PY_SPEC=%PY_VERSION%"
@@ -86,6 +95,19 @@ echo Done. Start with start_gui.bat or the desktop shortcut.
 set /p START_NOW="Start now? [Y/n] "
 if /i not "%START_NOW%"=="n" call "%~dp0start_gui.bat"
 endlocal
+exit /b 0
+
+rem --- Subroutine: set SYS_PY to a system Python of version %1 (via uv) -------
+rem "call" in front avoids cmd's quote-stripping for paths with spaces
+:find_with_uv
+for /f "delims=" %%P in ('call "%UV%" python find %1 2^>nul') do set "SYS_PY=%%P"
+exit /b 0
+
+rem --- Subroutine: print what Python installs exist (helps debugging) --------
+:show_python_diag
+echo       No Python 3.10-3.12 found. Found instead:
+where python 2>nul
+py --list-paths 2>nul
 exit /b 0
 
 rem --- Subroutine: set SYS_PY if command %1 is Python 3.10-3.12 --------------

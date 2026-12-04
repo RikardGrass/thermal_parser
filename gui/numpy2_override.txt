@@ -1,0 +1,3 @@
+# Used by install.bat only for Python 3.13+, where numpy<2 has no wheels.
+# Replaces the numpy<2 pin from pyproject.toml (tested with numpy 2.5).
+numpy>=2
